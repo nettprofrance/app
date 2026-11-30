@@ -153,7 +153,12 @@ body {
   <p id="version-coquille" style="margin-top:2px;font-size:11px;color:#94a3b8;">version 13</p>
 </div>
 
-<div id="autorisations" style="display:none;position:fixed;inset:0;z-index:30;background:#fff;padding:24px 20px;overflow-y:auto;">
+<!-- Au-dessus de l'ecran hors ligne (35), en dessous du scanner (40).
+     A 30, une premiere ouverture sans reseau faisait passer l'ecran hors
+     ligne par-dessus cette demande : l'agent ne pouvait plus accorder sa
+     position, et donc plus pointer. Le GPS n'a pas besoin d'Internet,
+     ces autorisations peuvent tres bien se donner sans reseau. -->
+<div id="autorisations" style="display:none;position:fixed;inset:0;z-index:38;background:#fff;padding:24px 20px;overflow-y:auto;">
   <div style="max-width:420px;margin:0 auto;padding-top:env(safe-area-inset-top);">
     <img src="icon-192.png" alt="" style="width:64px;height:64px;display:block;margin:0 auto 16px;">
     <h1 style="font-size:19px;margin:0 0 6px;text-align:center;color:#0f172a;">Avant de commencer</h1>
