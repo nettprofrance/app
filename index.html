@@ -869,14 +869,36 @@ body {
     });
   }
 
+  /* Ceinture et bretelles. L'application envoyait une photo sans identite a
+   * chaque ouverture faite sans etre connecte : elle effacait celle de
+   * l'agent, qui se retrouvait avec une journee vide au sous-sol. C'est
+   * corrige de son cote, mais si cela se reproduisait un jour, la perte
+   * serait de nouveau silencieuse et au pire moment. Une photo anonyme
+   * n'ecrase donc jamais une photo nommee.
+   * La lecture et l'ecriture sont faites en deux transactions : une
+   * transaction IndexedDB expire des qu'on lui rend la main entre deux
+   * requetes, et le put echouerait. */
   function enregistrerInstantane(donnees) {
-    instantane = donnees;
-    return transaction('reserve', 'readwrite')
-      .then(function(m) { return attendre(m.put({ cle: 'instantane', donnees: donnees, le: Date.now() })); })
-      .then(function() {
-        journaliser('photo des données reçue (' + (donnees.profil || '?') + ', '
-          + ((donnees.sites || []).length) + ' sites, '
-          + ((donnees.stock && donnees.stock.articles || []).length) + ' articles)');
+    var nomRecu = String((donnees && donnees.nom) || '').trim();
+    return transaction('reserve', 'readonly')
+      .then(function(m) { return attendre(m.get('instantane')); })
+      .catch(function() { return null; })
+      .then(function(ancien) {
+        var gardee = ancien && ancien.donnees;
+        var nomGarde = String((gardee && gardee.nom) || '').trim();
+        if (!nomRecu && nomGarde) {
+          if (!instantane) instantane = gardee;
+          journaliser('photo sans identité ignorée : celle de ' + nomGarde + ' est conservée', 'erreur');
+          return null;
+        }
+        instantane = donnees;
+        return transaction('reserve', 'readwrite')
+          .then(function(m) { return attendre(m.put({ cle: 'instantane', donnees: donnees, le: Date.now() })); })
+          .then(function() {
+            journaliser('photo des données reçue (' + (donnees.profil || '?') + ', '
+              + ((donnees.sites || []).length) + ' sites, '
+              + ((donnees.stock && donnees.stock.articles || []).length) + ' articles)');
+          });
       })
       .catch(function(e) { journaliser('photo non enregistrée : ' + e.message, 'erreur'); });
   }
