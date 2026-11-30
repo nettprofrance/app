@@ -6,7 +6,7 @@
  * toujours etre fraiches.
  * Changer VERSION a chaque modification de la coquille force la mise a jour.
  */
-const VERSION = 'nettpro-coquille-v17';
+const VERSION = 'nettpro-coquille-v18';
 const FICHIERS = [
   './',
   './index.html',
