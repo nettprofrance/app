@@ -150,7 +150,11 @@ body {
   </div>
   <div class="roue"></div>
   <p>Chargement de NETTPRO…</p>
-  <p id="version-coquille" style="margin-top:2px;font-size:11px;color:#94a3b8;">version 13</p>
+  <!-- Les chiffres de la derniere fois, le temps que l'application charge :
+       quinze secondes devant une roue qui tourne ne disent rien, alors que
+       la reserve hors connexion sait deja quoi montrer. -->
+  <div id="apercu-donnees" style="display:none;margin-top:10px;max-width:280px;text-align:center;color:#475569;font-size:13px;line-height:1.5;"></div>
+  <p id="version-coquille" style="margin-top:2px;font-size:11px;color:#94a3b8;"></p>
 </div>
 
 <!-- Au-dessus de l'ecran hors ligne (35), en dessous du scanner (40).
@@ -247,7 +251,9 @@ body {
 (function() {
   // Numero de version de la coquille : visible au demarrage, il evite d'avoir
   // a deviner si une mise a jour est bien arrivee sur le telephone.
-  var VERSION_COQUILLE = 15;
+  /* Doit suivre la VERSION du service worker, sinon l'application repart
+   * d'une adresse en cache et la nouvelle coquille ne prend pas la main. */
+  var VERSION_COQUILLE = 19;
 
   var appli = document.getElementById('appli');
   // L'application installee gardait en memoire l'ancienne page Apps Script.
@@ -515,6 +521,45 @@ body {
 
   var demandeur = null;
 
+  /* Ou en sont les autorisations du telephone, lues a l'instant : ce que
+   * l'utilisateur a pu changer dans les reglages depuis la derniere fois. */
+  function fournirEtatAutorisations() {
+    var notifications = ('Notification' in window) ? Notification.permission : 'indisponible';
+    var envoyer = function(position) {
+      repondre('autorisations', { notifications: notifications, position: position, version: VERSION_COQUILLE });
+    };
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        avecDelai(
+          navigator.permissions.query({ name: 'geolocation' })
+            .then(function(s) { return s.state; })
+            .catch(function() { return 'inconnu'; }),
+          2
+        ).then(function(etat) { envoyer(etat === 'sans reponse' ? 'inconnu' : etat); });
+        return;
+      }
+    } catch (e) {}
+    envoyer('inconnu');
+  }
+
+  /* L'ecran « Avant de commencer » revient, remis a neuf : c'est depuis
+   * cette page, et sur un appui, que le telephone accepte de poser la
+   * question. */
+  function rouvrirAutorisations() {
+    var bouton = document.getElementById('btn-autoriser');
+    bouton.style.display = '';
+    bouton.disabled = false;
+    bouton.textContent = 'Autoriser';
+    bouton.onclick = null;
+    document.getElementById('autorisations-resultat').innerHTML = '';
+    var passer = document.getElementById('btn-plus-tard-autor');
+    passer.textContent = 'Fermer';
+    passer.style.color = '#64748b';
+    // L'etat garde en memoire est oublie : chaque autorisation est redemandee.
+    enregistrerEtat({});
+    ecranAutorisations.style.display = 'block';
+  }
+
   function repondre(type, donnees) {
     tracer('réponse : ' + type + (donnees && donnees.code ? ' (' + donnees.code + ')' : ''));
     if (!demandeur) { tracer('AUCUN destinataire connu'); return; }
@@ -531,6 +576,10 @@ body {
     if (m.nettpro === 'instantane' && m.donnees) { enregistrerInstantane(m.donnees); }
     if (m.nettpro === 'demander-file') { fournirFile(); }
     if (m.nettpro === 'file-resultat') { traiterResultatsFile(m.resultats); }
+    // v19 : l'application demande ou en sont les autorisations, et peut
+    // faire revenir l'ecran qui les demande.
+    if (m.nettpro === 'etat-autorisations') { fournirEtatAutorisations(); }
+    if (m.nettpro === 'ouvrir-autorisations') { rouvrirAutorisations(); }
     if (m.nettpro === 'demander-jeton') {
       obtenirJetonNotification().then(function(j) {
         jetonAppareil = j;
@@ -1742,7 +1791,38 @@ body {
       + (instantane ? 'réserve présente (' + instantane.pris + ')' : 'aucune réserve')
       + ', ' + fileEnMemoire.length + ' action(s) en attente');
     majReseau();
+    afficherApercuDonnees();
+    var etiquette = document.getElementById('version-coquille');
+    if (etiquette) etiquette.textContent = 'version ' + VERSION_COQUILLE;
   });
+
+  /* Ce que la reserve sait deja, montre pendant que l'application charge.
+   * Rien d'inquietant si elle est vide : l'ecran reste comme avant. */
+  function afficherApercuDonnees() {
+    var zone = document.getElementById('apercu-donnees');
+    if (!zone || !instantane) return;
+    var lignes = [];
+    var prenom = String(instantane.nom || '').trim().split(' ')[0];
+    if (prenom) lignes.push('<div style="font-weight:600;color:#0f172a;">Bonjour ' + echapper(prenom) + '</div>');
+
+    if (instantane.profil === 'agent') {
+      var inter = (instantane.mesInterventions || []).length;
+      if (inter) lignes.push(inter + (inter > 1 ? ' interventions à venir' : ' intervention à venir'));
+      var ouvert = (instantane.mesPointages || []).filter(function(p) { return !p.dateHeureFin; }).length;
+      if (ouvert) lignes.push('<span style="color:#b45309;">Un pointage est encore ouvert</span>');
+    } else {
+      var nbSites = (instantane.sites || []).length;
+      if (nbSites) lignes.push(nbSites + (nbSites > 1 ? ' sites suivis' : ' site suivi'));
+    }
+
+    var enAttente = fileEnMemoire.length;
+    if (enAttente) lignes.push(enAttente + (enAttente > 1 ? ' actions à envoyer' : ' action à envoyer'));
+    if (instantane.pris) lignes.push('<span style="color:#94a3b8;font-size:12px;">Relevé du ' + echapper(instantane.pris) + '</span>');
+
+    if (!lignes.length) return;
+    zone.innerHTML = lignes.join('<br>');
+    zone.style.display = 'block';
+  }
 
   if ('serviceWorker' in navigator) {
     // Quel script controle la page : c'est exactement ce qui nous a manque
