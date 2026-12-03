@@ -187,6 +187,7 @@ body {
 
     <button id="btn-autoriser" type="button" style="width:100%;padding:14px;border:0;border-radius:12px;background:#1565c0;color:#fff;font-size:15px;font-weight:600;">Autoriser</button>
     <button id="btn-plus-tard-autor" type="button" style="width:100%;margin-top:8px;padding:12px;border:0;border-radius:12px;background:transparent;color:#64748b;font-size:14px;">Plus tard</button>
+    <p style="margin:10px 0 0;font-size:12px;line-height:1.5;color:#94a3b8;text-align:center;">Pour les agents, la position et les notifications sont obligatoires : sans elles, l'espace agent reste fermé après la connexion.</p>
     <div id="autorisations-resultat" style="margin-top:16px;font-size:13px;line-height:1.5;"></div>
   </div>
 </div>
@@ -253,18 +254,18 @@ body {
   // a deviner si une mise a jour est bien arrivee sur le telephone.
   /* Doit suivre la VERSION du service worker, sinon l'application repart
    * d'une adresse en cache et la nouvelle coquille ne prend pas la main. */
-  var VERSION_COQUILLE = 19;
+  var VERSION_COQUILLE = 20;
 
   var appli = document.getElementById('appli');
   // L'application installee gardait en memoire l'ancienne page Apps Script.
   // Le parametre de version force une page fraiche a chaque nouvelle coquille.
-  appli.src = appli.dataset.base + '?v=' + VERSION_COQUILLE;
+  var ADRESSE_APPLI = appli.dataset.base + '?v=' + VERSION_COQUILLE;
   var chargement = document.getElementById('chargement');
   var horsLigne = document.getElementById('hors-ligne');
   var debutAnimation = Date.now();
   var dureeMinimum = 1800;
 
-  appli.addEventListener('load', function() {
+  function leverChargement() {
     var attente = Math.max(0, dureeMinimum - (Date.now() - debutAnimation));
     setTimeout(function() {
       chargement.style.opacity = '0';
@@ -273,7 +274,77 @@ body {
         proposerAutorisations();
       }, 350);
     }, attente);
-  });
+  }
+
+  /* ---- Cadre « sans compte » (version 20) ----
+   * Quand plusieurs comptes Google sont connectes dans le navigateur du
+   * telephone, Google transforme l'adresse de l'application et renvoie sa
+   * page « Impossible d'ouvrir le fichier pour le moment » : l'application
+   * ne s'ouvre plus du tout. La parade : charger le cadre sans aucun compte
+   * Google (comme un onglet de navigation privee), ce que le navigateur sait
+   * faire pour un cadre precis.
+   *
+   * On ne change rien pour les telephones qui marchent : le cadre se charge
+   * d'abord comme avant. S'il ne contient pas l'application, on recommence
+   * dans l'autre mode, et le mode qui a marche est retenu pour les
+   * ouvertures suivantes.
+   *
+   * Comment savoir, d'un domaine a l'autre, ce que le cadre a recu ? Une
+   * seule chose se lit : le nombre de cadres qu'il contient. La page de
+   * l'application en contient toujours un ; la page d'erreur, aucun. */
+  var CLE_MODE_CADRE = 'nettpro_cadre';
+  var SANS_COMPTE_POSSIBLE = 'credentialless' in HTMLIFrameElement.prototype;
+  var modeCadre = 'normal';
+  try { if (SANS_COMPTE_POSSIBLE && localStorage.getItem(CLE_MODE_CADRE) === 'sans-compte') modeCadre = 'sans-compte'; } catch (e) {}
+  var basculeCadreFaite = false;
+
+  function cadreSansApplication(cadre) {
+    try { return cadre.contentWindow.length === 0; } catch (e) { return false; }
+  }
+
+  function auChargementDuCadre() {
+    var cadre = this;
+    // Le cadre vide d'avant la vraie page ne compte pas.
+    try { if (cadre.contentWindow.location.href === 'about:blank') return; } catch (e) {}
+    var conclure = function(vide) {
+      if (cadre !== appli) return;
+      if (!vide) {
+        // L'application est la : ce mode convient a ce telephone.
+        try { localStorage.setItem(CLE_MODE_CADRE, modeCadre); } catch (e) {}
+      } else if (navigator.onLine !== false && SANS_COMPTE_POSSIBLE && !basculeCadreFaite) {
+        basculeCadreFaite = true;
+        journaliser('application non servie (cadre ' + modeCadre + ') — essai de l\u2019autre mode');
+        poserCadre(modeCadre === 'normal' ? 'sans-compte' : 'normal');
+        return;
+      }
+      leverChargement();
+    };
+    setTimeout(function() {
+      if (cadre !== appli) return;
+      if (!cadreSansApplication(cadre)) { conclure(false); return; }
+      // Une seconde lecture, un peu plus tard : on ne change de mode que sur
+      // un constat durable.
+      setTimeout(function() { conclure(cadreSansApplication(cadre)); }, 900);
+    }, 300);
+  }
+
+  /* Le mode se decide a la creation du cadre : on le remplace donc plutot
+   * que de le modifier. L'adresse est posee avant l'insertion, pour ne
+   * recevoir qu'un seul signal de chargement — celui de la vraie page. */
+  function poserCadre(mode) {
+    var neuf = document.createElement('iframe');
+    neuf.id = 'appli';
+    neuf.title = appli.title;
+    neuf.setAttribute('allow', appli.getAttribute('allow'));
+    neuf.setAttribute('data-base', appli.getAttribute('data-base'));
+    if (mode === 'sans-compte') neuf.credentialless = true;
+    neuf.addEventListener('load', auChargementDuCadre);
+    neuf.src = ADRESSE_APPLI;
+    modeCadre = mode;
+    appli.parentNode.replaceChild(neuf, appli);
+    appli = neuf;
+  }
+  poserCadre(modeCadre);
 
   /* ---- Maintien de l'ecran allume ----
    * Demande ici, dans la coquille : le verrou n'est accorde qu'a la page
@@ -566,9 +637,56 @@ body {
     try { demandeur.postMessage(Object.assign({ nettpro: type }, donnees || {}), '*'); } catch (e) {}
   }
 
+  /* ---- Memoire de l'application (version 20) ----
+   * En mode « sans compte », le navigateur efface a chaque fermeture tout ce
+   * que la page de l'application garde : session, langue, GPS prefere. Elle
+   * nous en confie donc une copie et nous la redemande a l'ouverture.
+   * La session s'y trouve : on ne repond qu'a un cadre contenu dans le notre,
+   * jamais a une autre fenetre qui aurait ouvert cette page. */
+  var PREFIXE_MEMOIRE = 'nettpro_app:';
+
+  function vientDeLAppli(source) {
+    try {
+      var w = source;
+      for (var k = 0; k < 6 && w; k++) {
+        if (w === appli.contentWindow) return true;
+        if (w.parent === w) return false;
+        w = w.parent;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function memoireDeLAppli() {
+    var valeurs = {};
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(PREFIXE_MEMOIRE) === 0) valeurs[k.slice(PREFIXE_MEMOIRE.length)] = localStorage.getItem(k);
+      }
+    } catch (e) {}
+    return valeurs;
+  }
+
+  function traiterMemoire(e, m) {
+    if (!vientDeLAppli(e.source)) { tracer('mémoire : demande ignorée (hors du cadre)'); return; }
+    if (m.nettpro === 'memoire-lire') {
+      try { e.source.postMessage({ nettpro: 'memoire', valeurs: memoireDeLAppli() }, /^https:\/\//.test(e.origin) ? e.origin : '*'); } catch (err) {}
+      return;
+    }
+    var cle = String(m.cle || '');
+    // Les noms de cles portent parfois un nom d'agent : espaces et accents admis.
+    if (cle.indexOf('nettpro_') !== 0 || cle.length > 160) return;
+    try {
+      if (m.nettpro === 'memoire-effacer') localStorage.removeItem(PREFIXE_MEMOIRE + cle);
+      else if (typeof m.valeur === 'string' && m.valeur.length <= 400000) localStorage.setItem(PREFIXE_MEMOIRE + cle, m.valeur);
+    } catch (err) {}
+  }
+
   window.addEventListener('message', function(e) {
     var m = e.data;
     if (!m || !m.nettpro) return;
+    if (m.nettpro === 'memoire-lire' || m.nettpro === 'memoire-ecrire' || m.nettpro === 'memoire-effacer') { traiterMemoire(e, m); return; }
     demandeur = e.source;
     tracer('reçu : ' + m.nettpro);
     if (m.nettpro === 'ouvrir-scanner') ouvrirScanner();
