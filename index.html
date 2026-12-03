@@ -254,7 +254,7 @@ body {
   // a deviner si une mise a jour est bien arrivee sur le telephone.
   /* Doit suivre la VERSION du service worker, sinon l'application repart
    * d'une adresse en cache et la nouvelle coquille ne prend pas la main. */
-  var VERSION_COQUILLE = 20;
+  var VERSION_COQUILLE = 21;
 
   var appli = document.getElementById('appli');
   // L'application installee gardait en memoire l'ancienne page Apps Script.
@@ -591,6 +591,14 @@ body {
   })();
 
   var demandeur = null;
+  /* Version 21 — a qui l'on repond : la fenetre qui a demande, et a son
+   * adresse exacte. Jusque-la, la coquille repondait a n'importe quelle page
+   * (« * ») : une page qui l'aurait encadree aurait pu se faire remettre la
+   * position, l'identifiant de notification ou la file hors connexion. */
+  var origineDemandeur = '';
+  function adresseDeReponse() {
+    return /^https:\/\//.test(origineDemandeur) ? origineDemandeur : '*';
+  }
 
   /* Ou en sont les autorisations du telephone, lues a l'instant : ce que
    * l'utilisateur a pu changer dans les reglages depuis la derniere fois. */
@@ -634,7 +642,7 @@ body {
   function repondre(type, donnees) {
     tracer('réponse : ' + type + (donnees && donnees.code ? ' (' + donnees.code + ')' : ''));
     if (!demandeur) { tracer('AUCUN destinataire connu'); return; }
-    try { demandeur.postMessage(Object.assign({ nettpro: type }, donnees || {}), '*'); } catch (e) {}
+    try { demandeur.postMessage(Object.assign({ nettpro: type }, donnees || {}), adresseDeReponse()); } catch (e) {}
   }
 
   /* ---- Memoire de l'application (version 20) ----
@@ -687,7 +695,11 @@ body {
     var m = e.data;
     if (!m || !m.nettpro) return;
     if (m.nettpro === 'memoire-lire' || m.nettpro === 'memoire-ecrire' || m.nettpro === 'memoire-effacer') { traiterMemoire(e, m); return; }
+    // Version 21 : comme pour la memoire, seul le cadre de l'application est
+    // ecoute. Une autre fenetre n'obtient ni position, ni scanner, ni file.
+    if (!vientDeLAppli(e.source)) { tracer('demande ignorée (hors du cadre) : ' + m.nettpro); return; }
     demandeur = e.source;
+    origineDemandeur = String(e.origin || '');
     tracer('reçu : ' + m.nettpro);
     if (m.nettpro === 'ouvrir-scanner') ouvrirScanner();
     if (m.nettpro === 'demander-position') fournirPosition();
@@ -1137,7 +1149,7 @@ body {
   /* ---- Echanges avec l'application ---- */
   function envoyerAApplication(type, donnees) {
     if (!demandeur) return;
-    try { demandeur.postMessage(Object.assign({ nettpro: type }, donnees || {}), '*'); } catch (e) {}
+    try { demandeur.postMessage(Object.assign({ nettpro: type }, donnees || {}), adresseDeReponse()); } catch (e) {}
   }
 
   function fournirFile() {
