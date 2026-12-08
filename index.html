@@ -258,7 +258,7 @@ body {
   // a deviner si une mise a jour est bien arrivee sur le telephone.
   /* Doit suivre la VERSION du service worker, sinon l'application repart
    * d'une adresse en cache et la nouvelle coquille ne prend pas la main. */
-  var VERSION_COQUILLE = 22;
+  var VERSION_COQUILLE = 23;
 
   var appli = document.getElementById('appli');
   // L'application installee gardait en memoire l'ancienne page Apps Script.
@@ -727,7 +727,9 @@ body {
     tracer('reçu : ' + m.nettpro);
     if (m.nettpro === 'ouvrir-scanner') ouvrirScanner();
     if (m.nettpro === 'demander-position') fournirPosition();
-    if (m.nettpro === 'instantane' && m.donnees) { enregistrerInstantane(m.donnees); }
+    if (m.nettpro === 'instantane' && m.donnees) { enregistrerInstantane(m.donnees, m.cle); }
+    // Version 23 : qui est connecte, et quand il ne l'est plus.
+    if (m.nettpro === 'session') { definirSessionHL(m.cle); }
     if (m.nettpro === 'demander-file') { fournirFile(); }
     if (m.nettpro === 'file-resultat') { traiterResultatsFile(m.resultats); }
     // v19 : l'application demande ou en sont les autorisations, et peut
@@ -1024,6 +1026,19 @@ body {
   var BASE = 'nettpro-hors-ligne';
   var bd = null;
   var instantane = null;
+  /* Version 23 — a qui appartient la reserve.
+   * Jusqu'ici la photo des donnees etait rangee sous une seule clef, sans
+   * proprietaire, et l'ecran hors connexion s'ouvrait tout seul des que le
+   * reseau tombait, sans rien demander. Resultat : apres une deconnexion, ou
+   * sur un telephone passe a quelqu'un d'autre, c'est la journee du precedent
+   * qui s'affichait. La coquille retient maintenant la clef de la personne
+   * connectee (l'application la lui donne a la connexion et l'efface a la
+   * deconnexion) et ne montre la reserve que si la photo porte la meme clef.
+   * La clef est gardee sur le telephone : au sous-sol, l'application ne se
+   * charge pas, et la coquille doit pouvoir decider seule. */
+  var CLE_SESSION_HL = 'nettpro_session_hors_ligne';
+  var sessionHL = '';
+  try { sessionHL = localStorage.getItem(CLE_SESSION_HL) || ''; } catch (e) { sessionHL = ''; }
   var fileEnMemoire = [];
   var journal = [];
   var ongletHL = null;
@@ -1086,35 +1101,72 @@ body {
    * La lecture et l'ecriture sont faites en deux transactions : une
    * transaction IndexedDB expire des qu'on lui rend la main entre deux
    * requetes, et le put echouerait. */
-  function enregistrerInstantane(donnees) {
-    var nomRecu = String((donnees && donnees.nom) || '').trim();
-    return transaction('reserve', 'readonly')
-      .then(function(m) { return attendre(m.get('instantane')); })
-      .catch(function() { return null; })
-      .then(function(ancien) {
-        var gardee = ancien && ancien.donnees;
-        var nomGarde = String((gardee && gardee.nom) || '').trim();
-        if (!nomRecu && nomGarde) {
-          if (!instantane) instantane = gardee;
-          journaliser('photo sans identité ignorée : celle de ' + nomGarde + ' est conservée', 'erreur');
-          return null;
-        }
-        instantane = donnees;
-        return transaction('reserve', 'readwrite')
-          .then(function(m) { return attendre(m.put({ cle: 'instantane', donnees: donnees, le: Date.now() })); })
-          .then(function() {
-            journaliser('photo des données reçue (' + (donnees.profil || '?') + ', '
-              + ((donnees.sites || []).length) + ' sites, '
-              + ((donnees.stock && donnees.stock.articles || []).length) + ' articles)');
-          });
+  function enregistrerInstantane(donnees, cle) {
+    var cleRecue = String(cle || '').trim();
+    // Version 23 : une photo sans proprietaire n'entre plus en reserve. Elle
+    // n'ecrase donc rien, et surtout elle ne pourra jamais etre reaffichee a
+    // quelqu'un d'autre, faute de savoir a qui elle appartient.
+    if (!cleRecue) {
+      journaliser('photo sans identité ignorée', 'erreur');
+      return Promise.resolve(null);
+    }
+    // Elle doit aussi appartenir a la personne que la coquille sait connectee :
+    // sinon c'est qu'une page restee ouverte parle au nom de quelqu'un qui
+    // n'est plus la.
+    if (sessionHL && cleRecue !== sessionHL) {
+      journaliser('photo reçue pour une autre session : ignorée', 'erreur');
+      return Promise.resolve(null);
+    }
+    instantane = donnees;
+    return transaction('reserve', 'readwrite')
+      .then(function(m) { return attendre(m.put({ cle: 'instantane', proprietaire: cleRecue, donnees: donnees, le: Date.now() })); })
+      .then(function() {
+        journaliser('photo des données reçue (' + (donnees.profil || '?') + ', '
+          + ((donnees.sites || []).length) + ' sites, '
+          + ((donnees.stock && donnees.stock.articles || []).length) + ' articles)');
       })
       .catch(function(e) { journaliser('photo non enregistrée : ' + e.message, 'erreur'); });
+  }
+
+  /* Version 23 — l'application dit a la coquille qui est connecte, et le lui
+   * fait oublier a la deconnexion ou quand le serveur refuse la session. La
+   * reserve de quelqu'un d'autre est effacee sur-le-champ : elle ne sert plus
+   * a rien et elle ne doit pas attendre la prochaine photo pour disparaitre. */
+  function definirSessionHL(cle) {
+    var nouvelle = String(cle || '').trim();
+    if (nouvelle === sessionHL) return Promise.resolve();
+    sessionHL = nouvelle;
+    try {
+      if (nouvelle) localStorage.setItem(CLE_SESSION_HL, nouvelle);
+      else localStorage.removeItem(CLE_SESSION_HL);
+    } catch (e) {}
+    journaliser(nouvelle ? 'session ouverte dans la coquille' : 'session fermée dans la coquille');
+    return oublierReserve();
+  }
+
+  function oublierReserve() {
+    instantane = null;
+    if (ecranHL && ecranHL.style.display === 'block') { majEnteteHL(); afficherOngletHL(ongletsDisponibles()[0]); }
+    return transaction('reserve', 'readwrite')
+      .then(function(m) { return attendre(m.delete('instantane')); })
+      .catch(function() { return null; });
   }
 
   function chargerInstantane() {
     return transaction('reserve', 'readonly')
       .then(function(m) { return attendre(m.get('instantane')); })
-      .then(function(r) { instantane = r ? r.donnees : null; return instantane; })
+      .then(function(r) {
+        // Version 23 : la reserve ne s'ouvre que pour la personne a qui elle
+        // appartient. Pas de session connue, ou une photo qui n'est pas la
+        // sienne : on ne montre rien, et on efface ce qui restait.
+        if (!r || !r.donnees) { instantane = null; return null; }
+        if (!sessionHL || String(r.proprietaire || '') !== sessionHL) {
+          journaliser('réserve d’une autre session : rien n’est affiché', 'erreur');
+          return oublierReserve().then(function() { return null; });
+        }
+        instantane = r.donnees;
+        return instantane;
+      })
       .catch(function() { return null; });
   }
 
@@ -1266,7 +1318,10 @@ body {
     var n = fileEnMemoire.length;
     e.innerHTML =
       '<div class="hl-etat-ligne"><b>' + (reseauDisponible() ? 'Réseau revenu' : 'Pas de réseau') + '</b>'
-      + (age ? '<span>Données du ' + age + '</span>' : '<span class="hl-alerte">Aucune donnée en réserve</span>')
+      + (age ? '<span>Données du ' + age + '</span>'
+             : '<span class="hl-alerte">' + (sessionHL
+                 ? 'Aucune donnée en réserve'
+                 : 'Connectez-vous dès le retour du réseau pour retrouver votre journée') + '</span>')
       + '</div>'
       + '<div class="hl-etat-ligne"><span>' + (n ? n + ' action' + (n > 1 ? 's' : '') + ' en attente d’envoi' : 'Rien en attente') + '</span></div>';
     var onglets = document.getElementById('hl-onglets');
