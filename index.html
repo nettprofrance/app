@@ -55,6 +55,10 @@ body {
   @keyframes afficherChargement { to { opacity: 1; } }
   @keyframes tourne { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .logo-animation img, .roue, #chargement p { animation-duration: .01ms !important; animation-delay: 0ms !important; } }
+  /* Retour dans la journee : pas de logo, pas d'attente — juste la roue, le
+     temps que l'application reponde. */
+  .retour-du-jour .logo-animation { display: none; }
+  .retour-du-jour .roue, .retour-du-jour #chargement p { animation: none !important; opacity: 1; }
   #hors-ligne { display: none; position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 12px); padding: 10px 14px; border-radius: 12px; background: #fef2f2; color: #b91c1c; font-size: 14px; text-align: center; z-index: 20; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
   #installer { display: none; position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 12px); padding: 14px; border-radius: 16px; background: #0f172a; color: #fff; z-index: 20; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
   #installer .ligne { display: flex; align-items: center; gap: 12px; }
@@ -254,7 +258,7 @@ body {
   // a deviner si une mise a jour est bien arrivee sur le telephone.
   /* Doit suivre la VERSION du service worker, sinon l'application repart
    * d'une adresse en cache et la nouvelle coquille ne prend pas la main. */
-  var VERSION_COQUILLE = 21;
+  var VERSION_COQUILLE = 22;
 
   var appli = document.getElementById('appli');
   // L'application installee gardait en memoire l'ancienne page Apps Script.
@@ -263,7 +267,27 @@ body {
   var chargement = document.getElementById('chargement');
   var horsLigne = document.getElementById('hors-ligne');
   var debutAnimation = Date.now();
-  var dureeMinimum = 1800;
+
+  /* Version 307 — « quand je reviens dessus elle se relance avec le logo, on
+   * perd du temps ». Le telephone libere la memoire de l'application des
+   * qu'on passe sur une autre : au retour, il la redemarre entierement, et
+   * aucune page installee depuis le web ne peut l'en empecher. Ce qu'on peut
+   * supprimer, c'est l'attente qu'on ajoutait nous-memes : l'animation
+   * complete ne joue plus qu'a la premiere ouverture de la journee. Ensuite,
+   * l'ecran apparait des que l'application est prete. */
+  var CLE_LOGO_DU_JOUR = 'nettpro_logo_joue_le';
+  function aujourdhuiTexte() {
+    var d = new Date();
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+  var premiereDuJour = true;
+  try { premiereDuJour = localStorage.getItem(CLE_LOGO_DU_JOUR) !== aujourdhuiTexte(); } catch (e) {}
+  if (premiereDuJour) {
+    try { localStorage.setItem(CLE_LOGO_DU_JOUR, aujourdhuiTexte()); } catch (e) {}
+  } else {
+    document.documentElement.classList.add('retour-du-jour');
+  }
+  var dureeMinimum = premiereDuJour ? 1800 : 0;
 
   function leverChargement() {
     var attente = Math.max(0, dureeMinimum - (Date.now() - debutAnimation));
