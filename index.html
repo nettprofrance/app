@@ -258,7 +258,7 @@ body {
   // a deviner si une mise a jour est bien arrivee sur le telephone.
   /* Doit suivre la VERSION du service worker, sinon l'application repart
    * d'une adresse en cache et la nouvelle coquille ne prend pas la main. */
-  var VERSION_COQUILLE = 23;
+  var VERSION_COQUILLE = 24;
 
   var appli = document.getElementById('appli');
   // L'application installee gardait en memoire l'ancienne page Apps Script.
@@ -289,7 +289,32 @@ body {
   }
   var dureeMinimum = premiereDuJour ? 1800 : 0;
 
+  var chargementLeve = false;
+  var plafondChargement = null;
+  /* Version 24 — au-dela de ce delai, on leve quoi qu'il arrive.
+   * L'application prete dit « pret » et l'ecran s'efface aussitot. Mais si ce
+   * mot n'arrive jamais — une version de l'application restee en cache qui ne
+   * le connait pas, une panne en cours de chargement — personne ne doit
+   * rester bloque devant le logo. Quinze secondes : le pire chargement mesure
+   * le 8 decembre etait de six. */
+  var PLAFOND_CHARGEMENT_MS = 15000;
+
+  function armerPlafondChargement() {
+    if (chargementLeve || plafondChargement) return;
+    plafondChargement = setTimeout(function() {
+      journaliser('l’application n’a pas dit qu’elle était prête : écran levé au bout de '
+        + Math.round(PLAFOND_CHARGEMENT_MS / 1000) + ' s', 'erreur');
+      leverChargement();
+    }, PLAFOND_CHARGEMENT_MS);
+  }
+
   function leverChargement() {
+    if (chargementLeve) return;
+    chargementLeve = true;
+    if (plafondChargement) { clearTimeout(plafondChargement); plafondChargement = null; }
+    // L'animation va toujours au bout : elle habille l'attente, et elle laisse
+    // le temps aux notifications d'arriver. dureeMinimum vaut 0 au retour dans
+    // la journee, ou il n'y a pas d'animation a finir.
     var attente = Math.max(0, dureeMinimum - (Date.now() - debutAnimation));
     setTimeout(function() {
       chargement.style.opacity = '0';
@@ -335,12 +360,21 @@ body {
       if (!vide) {
         // L'application est la : ce mode convient a ce telephone.
         try { localStorage.setItem(CLE_MODE_CADRE, modeCadre); } catch (e) {}
-      } else if (navigator.onLine !== false && SANS_COMPTE_POSSIBLE && !basculeCadreFaite) {
+        /* Version 24 — la page de l'application est arrivee, mais elle n'a
+         * encore rien fait : il lui reste a verifier la session aupres du
+         * serveur et a construire son premier ecran. On ne leve donc plus
+         * ici. On attend qu'elle dise « pret ». Un plafond protege le cas ou
+         * ce mot n'arriverait jamais : vieille version en cache, panne. */
+        armerPlafondChargement();
+        return;
+      }
+      if (navigator.onLine !== false && SANS_COMPTE_POSSIBLE && !basculeCadreFaite) {
         basculeCadreFaite = true;
         journaliser('application non servie (cadre ' + modeCadre + ') — essai de l\u2019autre mode');
         poserCadre(modeCadre === 'normal' ? 'sans-compte' : 'normal');
         return;
       }
+      // Pas d'application dans le cadre : personne ne dira « pret ». On leve.
       leverChargement();
     };
     setTimeout(function() {
@@ -730,6 +764,8 @@ body {
     if (m.nettpro === 'instantane' && m.donnees) { enregistrerInstantane(m.donnees, m.cle); }
     // Version 23 : qui est connecte, et quand il ne l'est plus.
     if (m.nettpro === 'session') { definirSessionHL(m.cle); }
+    // Version 24 : l'application a fini de construire son premier ecran.
+    if (m.nettpro === 'pret') { leverChargement(); }
     if (m.nettpro === 'demander-file') { fournirFile(); }
     if (m.nettpro === 'file-resultat') { traiterResultatsFile(m.resultats); }
     // v19 : l'application demande ou en sont les autorisations, et peut
