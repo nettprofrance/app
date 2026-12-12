@@ -258,7 +258,7 @@ body {
   // a deviner si une mise a jour est bien arrivee sur le telephone.
   /* Doit suivre la VERSION du service worker, sinon l'application repart
    * d'une adresse en cache et la nouvelle coquille ne prend pas la main. */
-  var VERSION_COQUILLE = 24;
+  var VERSION_COQUILLE = 25;
 
   var appli = document.getElementById('appli');
   // L'application installee gardait en memoire l'ancienne page Apps Script.
@@ -275,19 +275,52 @@ body {
    * supprimer, c'est l'attente qu'on ajoutait nous-memes : l'animation
    * complete ne joue plus qu'a la premiere ouverture de la journee. Ensuite,
    * l'ecran apparait des que l'application est prete. */
-  var CLE_LOGO_DU_JOUR = 'nettpro_logo_joue_le';
-  function aujourdhuiTexte() {
-    var d = new Date();
-    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  /* Version 25 — le logo revient a chaque VRAIE ouverture, plus une seule fois
+   * par jour (decision du 10 decembre).
+   *
+   * La version 22 ne jouait l'animation qu'une fois par jour : a l'epoque elle
+   * masquait quatre a cinq secondes d'attente, et la rejouer a chaque retour
+   * coutait cher. Depuis la 311, l'ecran est pret tout de suite ; l'animation
+   * ne masque plus rien, elle habille l'accueil. On peut donc la remontrer —
+   * mais pas quand on revient d'un simple aller-retour vers une autre
+   * application.
+   *
+   * COMMENT ON FAIT LA DIFFERENCE. On ne peut pas : le telephone recharge la
+   * page entierement dans les deux cas, et rien ne distingue un retour d'une
+   * ouverture. On mesure donc le temps ecoule depuis la derniere utilisation,
+   * que la coquille note pendant qu'elle est a l'ecran. En deca du seuil,
+   * c'est un retour et l'ecran apparait sans logo ; au-dela, c'est une
+   * nouvelle ouverture et l'animation va au bout. */
+  var CLE_DERNIERE_ACTIVITE = 'nettpro_derniere_activite';
+  var SEUIL_NOUVELLE_OUVERTURE_MS = 30 * 60 * 1000;
+
+  function noterActivite() {
+    try { localStorage.setItem(CLE_DERNIERE_ACTIVITE, String(Date.now())); } catch (e) {}
   }
-  var premiereDuJour = true;
-  try { premiereDuJour = localStorage.getItem(CLE_LOGO_DU_JOUR) !== aujourdhuiTexte(); } catch (e) {}
-  if (premiereDuJour) {
-    try { localStorage.setItem(CLE_LOGO_DU_JOUR, aujourdhuiTexte()); } catch (e) {}
-  } else {
-    document.documentElement.classList.add('retour-du-jour');
-  }
-  var dureeMinimum = premiereDuJour ? 1800 : 0;
+
+  var vraieOuverture = true;
+  try {
+    var derniere = parseInt(localStorage.getItem(CLE_DERNIERE_ACTIVITE) || '0', 10);
+    // Une date future ou absurde (horloge changee) vaut « on ne sait pas » :
+    // on montre le logo plutot que de le sauter a tort.
+    if (derniere > 0 && derniere <= Date.now()) {
+      vraieOuverture = (Date.now() - derniere) > SEUIL_NOUVELLE_OUVERTURE_MS;
+    }
+  } catch (e) {}
+  noterActivite();
+  /* Tant que la coquille est a l'ecran, on tient la date a jour : sans cela,
+   * une session d'une heure serait prise pour une absence d'une heure au
+   * prochain retour. Toutes les trente secondes suffit, et au moment ou la
+   * page passe en arriere-plan — c'est le dernier instant sur lequel on peut
+   * compter avant que le telephone la libere. */
+  setInterval(function() { if (document.visibilityState === 'visible') noterActivite(); }, 30000);
+  document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState === 'hidden') noterActivite();
+  });
+  window.addEventListener('pagehide', noterActivite);
+
+  if (!vraieOuverture) document.documentElement.classList.add('retour-du-jour');
+  var dureeMinimum = vraieOuverture ? 1800 : 0;
 
   var chargementLeve = false;
   var plafondChargement = null;
